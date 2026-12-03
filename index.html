@@ -1,44 +1,100 @@
+
 <!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Site Photos</title><link rel="manifest" href="manifest.json">
-<style>body{font-family:sans-serif;margin:0;padding:12px;max-width:600px}select,input,textarea,button{font-size:18px;width:100%;margin:6px 0;padding:10px;box-sizing:border-box}button{background:#1f4e79;color:#fff;border:0;border-radius:6px}img{max-width:100%}.item{border-bottom:1px solid #ccc;padding:8px 0}.row{display:flex;gap:8px}</style></head><body>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;max-width:600px}
+select,input,textarea,button{font-size:18px;width:100%;margin:6px 0;padding:10px;box-sizing:border-box}
+button{background:#1f4e79;color:#fff;border:0;border-radius:6px}
+button.gray{background:#666}button.red{background:#a00}
+img{max-width:100%}.item{border-bottom:1px solid #ccc;padding:8px 0}
+.row{display:flex;gap:8px}.row>*{flex:1}.row>.narrow{flex:0 0 auto;width:auto}
+.box{border:1px solid #ccc;border-radius:6px;padding:8px;margin:6px 0}.hide{display:none}
+</style></head><body>
 <h2>Site Photos</h2>
-<label>Project</label><div class="row"><select id="proj"></select><button id="addProj" style="width:auto">+ New</button></div>
-<input type="file" id="cam" accept="image/*" capture="environment" style="display:none">
+<label>Project</label>
+<div class="row"><select id="proj"></select><button id="addProj" class="narrow">+ New</button></div>
+<div id="newBox" class="box hide">
+<input id="newName" placeholder="Project name">
+<select id="newType"><option value="daily">Daily (grouped by date)</option><option value="unit">By unit</option></select>
+<div class="row"><button id="create">Create</button><button id="cancel" class="gray">Cancel</button></div>
+</div>
+<div id="typeLbl"></div>
+<div id="unitBox" class="hide"><label>Unit</label><input id="unit" placeholder="Unit number"></div>
+<input type="file" id="cam" accept="image/*" capture="environment" class="hide">
 <button id="take">Take Photo</button>
-<div id="pending" style="display:none"><img id="prev"><textarea id="cap" rows="3" placeholder="Caption"></textarea><button id="save">Save</button></div>
-<h3>Export</h3><label>From</label><input type="date" id="from"><label>To</label><input type="date" id="to"><button id="exp">Export Zip</button>
-<h3>Recent (this project)</h3><div id="list"></div>
+<div id="pending" class="box hide"><img id="prev"><textarea id="cap" rows="3" placeholder="Caption"></textarea>
+<div class="row"><button id="save">Save</button><button id="discard" class="gray">Discard</button></div></div>
+<button id="exp">Export Project Photos</button>
+<h3>Photos stored (<span id="count">0</span>)</h3>
+<div id="list"></div>
+<h3>Manage project</h3>
+<button id="clearData" class="red">Delete Project Data</button>
+<button id="delProj" class="red">Delete Project</button>
 <script>
-let db,blob;const $=id=>document.getElementById(id);
+let db,blob,urls=[];const $=id=>document.getElementById(id);
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+function getProj(){let p=[];try{p=JSON.parse(localStorage.projects||'[]');}catch(e){}return p.map(x=>typeof x=='string'?{name:x,type:'daily'}:x);}
+function setProj(p){localStorage.projects=JSON.stringify(p);}
+function cur(){return getProj().find(x=>x.name==$('proj').value);}
 const r=indexedDB.open('sitephotos',1);
 r.onupgradeneeded=e=>e.target.result.createObjectStore('photos',{keyPath:'id',autoIncrement:true});
 r.onsuccess=e=>{db=e.target.result;loadProj();};
 function st(m){return db.transaction('photos',m).objectStore('photos');}
-function all(){return new Promise(res=>{const q=st('readonly').getAll();q.onsuccess=()=>res(q.result);});}
-function loadProj(){const p=JSON.parse(localStorage.projects||'[]');$('proj').innerHTML=p.map(x=>'<option>'+x+'</option>').join('');$('proj').value=localStorage.last||p[0]||'';show();}
-$('addProj').onclick=()=>{const n=prompt('Project name');if(!n)return;const p=JSON.parse(localStorage.projects||'[]');if(!p.includes(n))p.push(n);localStorage.projects=JSON.stringify(p);localStorage.last=n;loadProj();};
-$('proj').onchange=()=>{localStorage.last=$('proj').value;show();};
-$('take').onclick=()=>{if(!$('proj').value)return alert('Add a project first');$('cam').click();};
-$('cam').onchange=e=>{blob=e.target.files[0];if(!blob)return;$('prev').src=URL.createObjectURL(blob);$('cap').value='';$('pending').style.display='block';$('cap').focus();};
-$('save').onclick=()=>{st('readwrite').add({project:$('proj').value,ts:Date.now(),caption:$('cap').value,blob}).onsuccess=()=>{$('pending').style.display='none';$('cam').value='';show();};};
-async function show(){const p=$('proj').value;const a=(await all()).filter(x=>x.project==p).sort((x,y)=>y.ts-x.ts).slice(0,20);$('list').innerHTML='';
-a.forEach(x=>{const d=document.createElement('div');d.className='item';d.innerHTML='<img src="'+URL.createObjectURL(x.blob)+'"><div>'+new Date(x.ts).toLocaleString()+'</div>';
+function forProj(n){return new Promise(res=>{const g=st('readonly').getAll();g.onsuccess=()=>res(g.result.filter(x=>x.project==n));});}
+function loadProj(){const p=getProj();setProj(p);$('proj').innerHTML='';
+p.forEach(x=>{const o=document.createElement('option');o.textContent=x.name;$('proj').append(o);});
+if(p.some(x=>x.name==localStorage.last))$('proj').value=localStorage.last;refresh();}
+function refresh(){const c=cur();
+$('typeLbl').textContent=c?(c.type=='unit'?'Type: By unit':'Type: Daily'):'Tap + New to add a project.';
+$('unitBox').classList.toggle('hide',!(c&&c.type=='unit'));
+$('unit').value=c?(localStorage['unit_'+c.name]||''):'';show();}
+$('addProj').onclick=()=>{$('newBox').classList.remove('hide');$('newName').value='';$('newName').focus();};
+$('cancel').onclick=()=>$('newBox').classList.add('hide');
+$('create').onclick=()=>{const n=$('newName').value.trim();if(!n)return alert('Enter a project name');
+const p=getProj();if(p.some(x=>x.name==n))return alert('That project already exists');
+p.push({name:n,type:$('newType').value});setProj(p);localStorage.last=n;$('newBox').classList.add('hide');loadProj();};
+$('proj').onchange=()=>{localStorage.last=$('proj').value;refresh();};
+$('unit').oninput=()=>{const c=cur();if(c)localStorage['unit_'+c.name]=$('unit').value;};
+$('take').onclick=()=>{const c=cur();if(!c)return alert('Add a project first');
+if(c.type=='unit'&&!$('unit').value.trim())return alert('Enter the unit first');$('cam').click();};
+$('cam').onchange=e=>{blob=e.target.files[0];if(!blob)return;$('prev').src=URL.createObjectURL(blob);$('cap').value='';$('pending').classList.remove('hide');$('cap').focus();};
+$('discard').onclick=()=>{$('pending').classList.add('hide');$('cam').value='';};
+$('save').onclick=()=>{const c=cur();const rec={project:c.name,ts:Date.now(),caption:$('cap').value,blob};
+if(c.type=='unit')rec.unit=$('unit').value.trim();
+st('readwrite').add(rec).onsuccess=()=>{$('pending').classList.add('hide');$('cam').value='';show();};};
+async function show(){urls.forEach(u=>URL.revokeObjectURL(u));urls=[];$('list').innerHTML='';
+const c=cur();const a=c?(await forProj(c.name)).sort((x,y)=>y.ts-x.ts):[];$('count').textContent=a.length;
+a.forEach(x=>{const d=document.createElement('div');d.className='item';const u=URL.createObjectURL(x.blob);urls.push(u);
+const img=document.createElement('img');img.src=u;
+const info=document.createElement('div');info.textContent=(x.unit?'Unit: '+x.unit+'  |  ':'')+new Date(x.ts).toLocaleString();
 const t=document.createElement('textarea');t.value=x.caption;t.onchange=()=>{x.caption=t.value;st('readwrite').put(x);};
-const del=document.createElement('button');del.textContent='Delete';del.style.background='#a00';del.onclick=()=>{if(confirm('Delete photo?'))st('readwrite').delete(x.id).onsuccess=show;};
-d.append(t,del);$('list').append(d);});}
+const del=document.createElement('button');del.textContent='Delete Photo';del.className='red';
+del.onclick=()=>{if(confirm('Delete this photo?'))st('readwrite').delete(x.id).onsuccess=show;};
+d.append(img,info,t,del);$('list').append(d);});}
 const pad=n=>String(n).padStart(2,'0');
 function day(t){const d=new Date(t);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
 function hms(t){const d=new Date(t);return pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds());}
-$('exp').onclick=async()=>{const p=$('proj').value,f=$('from').value||'0000',to=$('to').value||'9999';
-const a=(await all()).filter(x=>x.project==p&&day(x.ts)>=f&&day(x.ts)<=to).sort((x,y)=>x.ts-y.ts);
-if(!a.length)return alert('No photos in that range');
-const files=[];let csv='File,Project,Date,Time,Caption\r\n';
-for(const x of a){const name=day(x.ts)+'_'+hms(x.ts)+'_'+x.id+'.jpg';files.push([name,new Uint8Array(await x.blob.arrayBuffer())]);
-csv+=[name,p,day(x.ts),new Date(x.ts).toLocaleTimeString(),x.caption].map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')+'\r\n';}
+const safe=s=>String(s).replace(/[^A-Za-z0-9-]+/g,'_');
+const csvq=v=>'"'+String(v).replace(/"/g,'""')+'"';
+$('exp').onclick=async()=>{const c=cur();if(!c)return;const unit=c.type=='unit';
+const a=(await forProj(c.name)).sort((x,y)=>unit?(String(x.unit||'').localeCompare(String(y.unit||''),undefined,{numeric:true})||x.ts-y.ts):x.ts-y.ts);
+if(!a.length)return alert('No photos to export');
+const files=[];let csv=(unit?'File,Project,Unit,Date,Time,Caption':'File,Project,Date,Time,Caption')+'\r\n';
+for(const x of a){const name=(unit?safe(x.unit)+'_':'')+day(x.ts)+'_'+hms(x.ts)+'_'+x.id+'.jpg';
+files.push([name,new Uint8Array(await x.blob.arrayBuffer())]);
+const row=[name,c.name].concat(unit?[x.unit]:[],[day(x.ts),new Date(x.ts).toLocaleTimeString(),x.caption]);
+csv+=row.map(csvq).join(',')+'\r\n';}
 files.push(['captions.csv',new TextEncoder().encode(csv)]);
-const l=document.createElement('a');l.href=URL.createObjectURL(zip(files));l.download=p.replace(/\W+/g,'_')+'_'+($('from').value||'start')+'_to_'+($('to').value||'end')+'.zip';l.click();};
+const l=document.createElement('a');l.href=URL.createObjectURL(zip(files));l.download=safe(c.name)+'_'+day(Date.now())+'.zip';document.body.append(l);l.click();l.remove();};
+function delPhotos(n){return forProj(n).then(a=>new Promise(res=>{const tx=db.transaction('photos','readwrite');const s=tx.objectStore('photos');a.forEach(x=>s.delete(x.id));tx.oncomplete=res;}));}
+$('clearData').onclick=async()=>{const c=cur();if(!c)return;const n=(await forProj(c.name)).length;
+if(!n)return alert('No photos stored in this project');
+if(!confirm('Delete all '+n+' photos and captions in "'+c.name+'"? The project itself stays. This cannot be undone, so export first.'))return;
+await delPhotos(c.name);show();};
+$('delProj').onclick=async()=>{const c=cur();if(!c)return;const n=(await forProj(c.name)).length;
+if(!confirm('Delete the project "'+c.name+'" and all '+n+' of its photos and captions? This cannot be undone.'))return;
+await delPhotos(c.name);setProj(getProj().filter(x=>x.name!=c.name));localStorage.removeItem('unit_'+c.name);localStorage.removeItem('last');loadProj();};
 const T=new Uint32Array(256).map((_,n)=>{let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;return c>>>0;});
 function crc(b){let c=~0;for(let i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return ~c>>>0;}
 function zip(files){const parts=[],cen=[];let off=0;const enc=new TextEncoder();
